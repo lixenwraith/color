@@ -59,3 +59,49 @@ func TestXterm256ColorsAndTheirANSI16(t *testing.T) {
 		}
 	}
 }
+
+// Every LUT cell holds the entry a scan of the cube and ramp finds nearest its
+// center, so the build's shortcuts change no answer
+func TestLUT256HoldsEachCellsNearestEntry(t *testing.T) {
+	lut := lut256()
+	for r := range 64 {
+		for g := range 64 {
+			for b := range 64 {
+				c := RGB{uint8(r<<2 | 2), uint8(g<<2 | 2), uint8(b<<2 | 2)}
+				if got, want := lut[r<<12|g<<6|b], computeRedmean256(c); got != want {
+					t.Fatalf("cell %s holds %d, nearest is %d", c.Hex(), got, want)
+				}
+			}
+		}
+	}
+}
+
+// computeRedmean256 is the cube or ramp entry nearest c. A gray needs no case of
+// its own: Redmean weighs a step between grays alike at every level, so a gray
+// finds the nearest of the 30 grays, the cube's six among them
+func computeRedmean256(c RGB) uint8 {
+	bestIdx := uint8(16)
+	minDist := 1 << 30
+
+	for i := range 216 {
+		cand := RGB{
+			R: cubeValues[i/36],
+			G: cubeValues[(i/6)%6],
+			B: cubeValues[i%6],
+		}
+		if d := RedmeanDistance(c, cand); d < minDist {
+			minDist = d
+			bestIdx = uint8(16 + i)
+		}
+	}
+
+	for i := range 24 {
+		g := uint8(8 + i*10)
+		if d := RedmeanDistance(c, RGB{R: g, G: g, B: g}); d < minDist {
+			minDist = d
+			bestIdx = uint8(232 + i)
+		}
+	}
+
+	return bestIdx
+}
