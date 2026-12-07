@@ -70,18 +70,7 @@ func lut256() *[lut256Size]uint8 {
 func lut256Build() *[lut256Size]uint8 {
 	lut256Once.Do(func() {
 		t := new([lut256Size]uint8)
-		for r := range 64 {
-			for g := range 64 {
-				for b := range 64 {
-					c := RGB{
-						R: uint8(r<<2 | 2),
-						G: uint8(g<<2 | 2),
-						B: uint8(b<<2 | 2),
-					}
-					t[r<<12|g<<6|b] = computeRedmean256(c)
-				}
-			}
-		}
+		lut256Fill(t)
 		lut256Ptr.Store(t)
 	})
 	return lut256Ptr.Load()
@@ -91,34 +80,52 @@ func lut256Build() *[lut256Size]uint8 {
 // Optional, prevents latency spike on first RGBTo256 render in the terminal loop.
 func WarmXterm256() { _ = lut256() }
 
-// computeRedmean256 is the cube or ramp entry nearest c. A gray needs no case of
-// its own: Redmean weighs a step between grays alike at every level, so a gray
-// finds the nearest of the 30 grays, the cube's six among them
-func computeRedmean256(c RGB) uint8 {
-	bestIdx := uint8(16)
-	minDist := 1 << 30
-
-	for i := range 216 {
-		cand := RGB{
-			R: cubeValues[i/36],
-			G: cubeValues[(i/6)%6],
-			B: cubeValues[i%6],
-		}
-		if d := RedmeanDistance(c, cand); d < minDist {
-			minDist = d
-			bestIdx = uint8(16 + i)
+// lut256Fill gives each cell the entry nearest its center, the cube before the
+// ramp and the lowest index among equals. A distance is a red-blue part (the red
+// mean weighs both) plus a green part, so the cube's nearest joins its first
+// nearest red-blue pair to its first nearest green; a gray is no nearer than its
+// red-blue part, which spares most cells the ramp.
+func lut256Fill(t *[lut256Size]uint8) {
+	var green [64]struct{ idx, dist int }
+	for g := range green {
+		green[g].dist = 1 << 30
+		for i, v := range cubeValues {
+			if d := RedmeanDistance(RGB{G: uint8(g<<2 | 2)}, RGB{G: v}); d < green[g].dist {
+				green[g].idx, green[g].dist = i, d
+			}
 		}
 	}
-
-	for i := range 24 {
-		g := uint8(8 + i*10)
-		if d := RedmeanDistance(c, RGB{R: g, G: g, B: g}); d < minDist {
-			minDist = d
-			bestIdx = uint8(232 + i)
+	for r := range 64 {
+		for b := range 64 {
+			rb := RGB{R: uint8(r<<2 | 2), B: uint8(b<<2 | 2)}
+			ri, bi, rbDist := 0, 0, 1<<30
+			for i, rv := range cubeValues {
+				for j, bv := range cubeValues {
+					if d := RedmeanDistance(rb, RGB{R: rv, B: bv}); d < rbDist {
+						ri, bi, rbDist = i, j, d
+					}
+				}
+			}
+			grayRB := 1 << 30
+			for i := range 24 {
+				v := uint8(8 + i*10)
+				grayRB = min(grayRB, RedmeanDistance(rb, RGB{R: v, B: v}))
+			}
+			for g := range 64 {
+				c := RGB{R: rb.R, G: uint8(g<<2 | 2), B: rb.B}
+				idx, best := 16+36*ri+6*green[g].idx+bi, rbDist+green[g].dist
+				if grayRB < best {
+					for i := range 24 {
+						v := uint8(8 + i*10)
+						if d := RedmeanDistance(c, RGB{R: v, G: v, B: v}); d < best {
+							idx, best = 232+i, d
+						}
+					}
+				}
+				t[r<<12|g<<6|b] = uint8(idx)
+			}
 		}
 	}
-
-	return bestIdx
 }
 
 var cubeValues = [6]uint8{0, 95, 135, 175, 215, 255}
