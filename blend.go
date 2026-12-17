@@ -7,15 +7,14 @@ import (
 
 const softLightLUTSize = 256
 
-// Perez SoftLight lookup tables (array access, no pointers)
-// Pre-computed at init to avoid sqrt/division in per-cell loops
+// Perez soft light tables, built on the first SoftLight, spare a cell a square
+// root and a division
 var (
 	softLightG    [softLightLUTSize]float64
 	softLightDF   [softLightLUTSize]float64
 	softLightOnce sync.Once
 )
 
-// buildSoftLightLUT populates the Perez soft light tables. Called once, lazily.
 func buildSoftLightLUT() {
 	for i := range softLightLUTSize {
 		df := float64(i) / 255.0
@@ -49,8 +48,7 @@ func addU8(a, b uint8) uint8 {
 	return uint8(sum)
 }
 
-// fastDiv255 approximates x / 255 using integer math: (x + (x >> 8) + 1) >> 8
-// Faster than DIV instruction, exact for x in [0, 255*255]
+// fastDiv255 is x / 255 without a divide, exact for x in [0, 255*255]
 func fastDiv255(x int) int {
 	return (x + (x >> 8) + 1) >> 8
 }
@@ -187,7 +185,6 @@ func Scale(c RGB, factor float64) RGB {
 
 // Grayscale converts to grayscale using Rec. 601 luma coefficients
 func Grayscale(c RGB) RGB {
-	// CHANGED: shared with Luma
 	g := Luma(c)
 	return RGB{R: g, G: g, B: g}
 }
@@ -200,8 +197,7 @@ func Lerp(a, b RGB, t float64) RGB { return a.Lerp(b, t) }
 
 // LerpFixed interpolates a→b using fixed-point factor t with the given
 // fractional bit count. t is nominally in [0, 1<<shift]. No float, no alloc.
-// Truncates toward −∞ (parity with the prior integer implementation);
-// this is intentionally distinct from the half-up float Lerp.
+// Truncates toward −∞, where the float Lerp rounds half up.
 func LerpFixed(a, b RGB, t int64, shift uint) RGB {
 	return RGB{
 		R: uint8(int64(a.R) + (((int64(b.R) - int64(a.R)) * t) >> shift)),
