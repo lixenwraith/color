@@ -2,7 +2,6 @@ package color
 
 import (
 	"flag"
-	"math"
 	"os"
 	"testing"
 )
@@ -92,79 +91,28 @@ func TestRGBTo256PicksTheEntryNearestInCIELAB(t *testing.T) {
 
 var update = flag.Bool("update", false, "write xterm256.lut from the search")
 
-// Every LUT cell holds the entry a scan of the cube and ramp finds nearest its
-// middle in CIELAB, the lowest index among equals. -update writes xterm256.lut
-// from the scan.
+// Every cell of xterm256.lut holds the entry the search finds given the cell's
+// lowest corner, and RGBTo256 answers it: from the table built in, or in a
+// browser from the search. -update writes the file from the search.
 func TestLUT256HoldsEachCellsNearestEntry(t *testing.T) {
-	want := make([]byte, 64*64*64)
-	for i := range want {
-		c := RGB{uint8(i>>12<<2 | 2), uint8(i>>6&63<<2 | 2), uint8(i&63<<2 | 2)}
-		want[i] = computeLab256(c)
-	}
+	cell := func(i int) RGB { return RGB{uint8(i >> 12 << 2), uint8(i >> 6 & 63 << 2), uint8(i & 63 << 2)} }
 	if *update {
-		if err := os.WriteFile("xterm256.lut", want, 0o644); err != nil {
+		lut := make([]byte, 64*64*64)
+		for i := range lut {
+			lut[i] = nearest256(cell(i))
+		}
+		if err := os.WriteFile("xterm256.lut", lut, 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	if len(lut256) != len(want) {
-		t.Fatalf("the table holds %d cells, want %d", len(lut256), len(want))
+	lut, err := os.ReadFile("xterm256.lut")
+	if err != nil || len(lut) != 64*64*64 {
+		t.Fatalf("xterm256.lut: %d bytes, %v", len(lut), err)
 	}
-	for i := range want {
-		if lut256[i] != want[i] {
-			c := RGB{uint8(i>>12<<2 | 2), uint8(i>>6&63<<2 | 2), uint8(i&63<<2 | 2)}
-			t.Fatalf("cell %s holds %d, nearest is %d", c.Hex(), lut256[i], want[i])
+	for i, want := range lut {
+		if c := cell(i); RGBTo256(c) != want || nearest256(c) != want {
+			t.Fatalf("cell %s holds %d: RGBTo256 %d, search %d", c.Hex(), want, RGBTo256(c), nearest256(c))
 		}
 	}
-}
-
-// computeLab256 is the cube or ramp entry nearest c in CIELAB, the lowest index
-// among equals
-func computeLab256(c RGB) uint8 {
-	l, best, bestD := lab(c), uint8(16), math.Inf(1)
-	for i, e := range entryLab {
-		if d := labDistance(l, e); d < bestD {
-			best, bestD = uint8(16+i), d
-		}
-	}
-	return best
-}
-
-// entryLab is Lab of the cube and ramp entries, 16 to 255
-var entryLab = func() (t [240][3]float64) {
-	for i := range t {
-		t[i] = lab(Xterm256(uint8(16 + i)))
-	}
-	return t
-}()
-
-// lab is c in CIELAB under D65, from sRGB decoded to linear light
-func lab(c RGB) [3]float64 {
-	r, g, b := srgbLinear(c.R), srgbLinear(c.G), srgbLinear(c.B)
-	x := (0.4124*r + 0.3576*g + 0.1805*b) / 0.95047
-	y := 0.2126*r + 0.7152*g + 0.0722*b
-	z := (0.0193*r + 0.1192*g + 0.9505*b) / 1.08883
-	fx, fy, fz := labF(x), labF(y), labF(z)
-	return [3]float64{116*fy - 16, 500 * (fx - fy), 200 * (fy - fz)}
-}
-
-func labF(t float64) float64 {
-	if t > 216.0/24389 {
-		return math.Cbrt(t)
-	}
-	return (24389.0/27*t + 16) / 116
-}
-
-func srgbLinear(v uint8) float64 {
-	c := float64(v) / 255
-	if c <= 0.04045 {
-		return c / 12.92
-	}
-	return math.Pow((c+0.055)/1.055, 2.4)
-}
-
-// labDistance is CIE76's distance squared, which orders as the distance does
-func labDistance(a, b [3]float64) float64 {
-	dl, da, db := a[0]-b[0], a[1]-b[1], a[2]-b[2]
-	return dl*dl + da*da + db*db
 }

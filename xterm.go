@@ -1,6 +1,9 @@
 package color
 
-import _ "embed"
+import (
+	"math"
+	"sync"
+)
 
 // Generic xterm 256-color palette indices
 // Color cube: index = 16 + 36*r + 6*g + b where r,g,b ∈ [0,5]
@@ -46,14 +49,6 @@ const (
 	P256Gray uint8 = 240 // Grayscale step 8, level ~88
 )
 
-// lut256 is RGBTo256's table, 64x64x64 cells of 4 levels a channel: the cube or
-// ramp entry nearest each cell's middle in CIELAB. Written out by the test that
-// holds it to a search of every entry, so a start builds nothing.
-//
-//go:generate go test -run ^TestLUT256HoldsEachCellsNearestEntry$ -update
-//go:embed xterm256.lut
-var lut256 string
-
 var cubeValues = [6]uint8{0, 95, 135, 175, 215, 255}
 
 // ANSI 16 color indices, sent as SGR 30-37/90-97 (40-47/100-107 background).
@@ -97,10 +92,60 @@ func RGBTo16(c RGB) uint8 {
 	return best
 }
 
-// RGBTo256 converts 24-bit RGB to the nearest xterm-256 palette index, of the
-// cube and the gray ramp, in CIELAB. O(1), one load from a table built in.
-func RGBTo256(c RGB) uint8 {
-	return lut256[int(c.R>>2)<<12|int(c.G>>2)<<6|int(c.B>>2)]
+// nearest256 is the cube or ramp entry nearest in CIELAB to the middle of c's
+// cell of 4 levels a channel, the lowest index among equals: the entry
+// RGBTo256's table holds for c, found by a search of all 240
+func nearest256(c RGB) uint8 {
+	entryLabOnce.Do(func() {
+		for i := range entryLab {
+			entryLab[i] = lab(Xterm256(uint8(16 + i)))
+		}
+	})
+	l, best, bestD := lab(RGB{c.R&^3 | 2, c.G&^3 | 2, c.B&^3 | 2}), uint8(16), math.Inf(1)
+	for i, e := range entryLab {
+		if d := labDistance(l, e); d < bestD {
+			best, bestD = uint8(16+i), d
+		}
+	}
+	return best
+}
+
+// entryLab is Lab of the cube and ramp entries, 16 to 255, built by the first
+// search, so a build that reads the table links none of it
+var (
+	entryLabOnce sync.Once
+	entryLab     [240][3]float64
+)
+
+// lab is c in CIELAB under D65, from sRGB decoded to linear light
+func lab(c RGB) [3]float64 {
+	r, g, b := srgbLinear(c.R), srgbLinear(c.G), srgbLinear(c.B)
+	x := (0.4124*r + 0.3576*g + 0.1805*b) / 0.95047
+	y := 0.2126*r + 0.7152*g + 0.0722*b
+	z := (0.0193*r + 0.1192*g + 0.9505*b) / 1.08883
+	fx, fy, fz := labF(x), labF(y), labF(z)
+	return [3]float64{116*fy - 16, 500 * (fx - fy), 200 * (fy - fz)}
+}
+
+func labF(t float64) float64 {
+	if t > 216.0/24389 {
+		return math.Cbrt(t)
+	}
+	return (24389.0/27*t + 16) / 116
+}
+
+func srgbLinear(v uint8) float64 {
+	c := float64(v) / 255
+	if c <= 0.04045 {
+		return c / 12.92
+	}
+	return math.Pow((c+0.055)/1.055, 2.4)
+}
+
+// labDistance is CIE76's distance squared, which orders as the distance does
+func labDistance(a, b [3]float64) float64 {
+	dl, da, db := a[0]-b[0], a[1]-b[1], a[2]-b[2]
+	return dl*dl + da*da + db*db
 }
 
 // Xterm256 returns the color xterm shows by default for a palette index: the
