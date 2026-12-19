@@ -1,9 +1,6 @@
 package color
 
-import (
-	"sync"
-	"sync/atomic"
-)
+import _ "embed"
 
 // Generic xterm 256-color palette indices
 // Color cube: index = 16 + 36*r + 6*g + b where r,g,b ∈ [0,5]
@@ -49,84 +46,13 @@ const (
 	P256Gray uint8 = 240 // Grayscale step 8, level ~88
 )
 
-// 6-bit quantized LUT for Redmean-based 256-color mapping
-// 64×64×64 = 262,144 bytes, fits in L2 cache
-const lut256Size = 64 * 64 * 64
-
-var (
-	lut256Ptr  atomic.Pointer[[lut256Size]uint8]
-	lut256Once sync.Once
-)
-
-// lut256 returns the palette LUT, building it on first use.
-func lut256() *[lut256Size]uint8 {
-	if p := lut256Ptr.Load(); p != nil {
-		return p
-	}
-	return lut256Build()
-}
-
-//go:noinline
-func lut256Build() *[lut256Size]uint8 {
-	lut256Once.Do(func() {
-		t := new([lut256Size]uint8)
-		lut256Fill(t)
-		lut256Ptr.Store(t)
-	})
-	return lut256Ptr.Load()
-}
-
-// WarmXterm256 forces LUT construction. Idempotent, safe for concurrent use.
-// Optional, prevents latency spike on first RGBTo256 render in the terminal loop.
-func WarmXterm256() { _ = lut256() }
-
-// lut256Fill gives each cell the entry nearest its center, the cube before the
-// ramp and the lowest index among equals. A distance is a red-blue part (the red
-// mean weighs both) plus a green part, so the cube's nearest joins its first
-// nearest red-blue pair to its first nearest green; a gray is no nearer than its
-// red-blue part, which spares most cells the ramp.
-func lut256Fill(t *[lut256Size]uint8) {
-	var green [64]struct{ idx, dist int }
-	for g := range green {
-		green[g].dist = 1 << 30
-		for i, v := range cubeValues {
-			if d := RedmeanDistance(RGB{G: uint8(g<<2 | 2)}, RGB{G: v}); d < green[g].dist {
-				green[g].idx, green[g].dist = i, d
-			}
-		}
-	}
-	for r := range 64 {
-		for b := range 64 {
-			rb := RGB{R: uint8(r<<2 | 2), B: uint8(b<<2 | 2)}
-			ri, bi, rbDist := 0, 0, 1<<30
-			for i, rv := range cubeValues {
-				for j, bv := range cubeValues {
-					if d := RedmeanDistance(rb, RGB{R: rv, B: bv}); d < rbDist {
-						ri, bi, rbDist = i, j, d
-					}
-				}
-			}
-			grayRB := 1 << 30
-			for i := range 24 {
-				v := uint8(8 + i*10)
-				grayRB = min(grayRB, RedmeanDistance(rb, RGB{R: v, B: v}))
-			}
-			for g := range 64 {
-				c := RGB{R: rb.R, G: uint8(g<<2 | 2), B: rb.B}
-				idx, best := 16+36*ri+6*green[g].idx+bi, rbDist+green[g].dist
-				if grayRB < best {
-					for i := range 24 {
-						v := uint8(8 + i*10)
-						if d := RedmeanDistance(c, RGB{R: v, G: v, B: v}); d < best {
-							idx, best = 232+i, d
-						}
-					}
-				}
-				t[r<<12|g<<6|b] = uint8(idx)
-			}
-		}
-	}
-}
+// lut256 is RGBTo256's table, 64x64x64 cells of 4 levels a channel: the cube or
+// ramp entry nearest each cell's middle in CIELAB. Written out by the test that
+// holds it to a search of every entry, so a start builds nothing.
+//
+//go:generate go test -run ^TestLUT256HoldsEachCellsNearestEntry$ -update
+//go:embed xterm256.lut
+var lut256 string
 
 var cubeValues = [6]uint8{0, 95, 135, 175, 215, 255}
 
@@ -171,10 +97,10 @@ func RGBTo16(c RGB) uint8 {
 	return best
 }
 
-// RGBTo256 converts 24-bit RGB to the nearest xterm-256 palette index.
-// O(1) via the Redmean LUT; the first call builds it.
+// RGBTo256 converts 24-bit RGB to the nearest xterm-256 palette index, of the
+// cube and the gray ramp, in CIELAB. O(1), one load from a table built in.
 func RGBTo256(c RGB) uint8 {
-	return lut256()[int(c.R>>2)<<12|int(c.G>>2)<<6|int(c.B>>2)]
+	return lut256[int(c.R>>2)<<12|int(c.G>>2)<<6|int(c.B>>2)]
 }
 
 // Xterm256 returns the color xterm shows by default for a palette index: the

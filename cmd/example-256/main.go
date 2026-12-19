@@ -67,11 +67,7 @@ func showNakedTerminalDegradation() {
 	fmt.Println("without a modern desktop compositor (e.g., bare TTY, tmux, legacy SSH).")
 	fmt.Println()
 
-	// 1. Force the lazy evaluation of the 262KB Redmean LUT.
-	// This makes RGBTo256 O(1) during the render loop.
-	color.WarmXterm256()
-
-	// 2. Render a smooth gradient in both truecolor and degraded 256-color
+	// 1. Render a smooth gradient in both truecolor and degraded 256-color
 	const steps = 40
 	start, end := color.ElectricViolet, color.LimeGreen
 
@@ -85,7 +81,7 @@ func showNakedTerminalDegradation() {
 		// Desktop Environment (24-bit)
 		truecolor.WriteString(blockRGB(c, 2))
 
-		// Naked Terminal (8-bit Quantized via Redmean perceptual distance)
+		// Naked Terminal (8-bit, the entry nearest in CIELAB)
 		idx := color.RGBTo256(c)
 		naked256.WriteString(block256(idx, 2))
 	}
@@ -96,7 +92,7 @@ func showNakedTerminalDegradation() {
 	fmt.Println(naked256.String())
 	fmt.Println()
 
-	// 3. Show exact index mapping for specific named colors
+	// 2. Show exact index mapping for specific named colors
 	fmt.Println("Nearest xterm-256 mappings for Named RGB colors:")
 	named := []struct {
 		name string

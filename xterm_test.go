@@ -1,6 +1,11 @@
 package color
 
-import "testing"
+import (
+	"flag"
+	"math"
+	"os"
+	"testing"
+)
 
 // Each reference shade maps to its own index, so the constants, the table and
 // the search agree; the named primaries land on the bright indices like xterm.
@@ -60,48 +65,106 @@ func TestXterm256ColorsAndTheirANSI16(t *testing.T) {
 	}
 }
 
-// Every LUT cell holds the entry a scan of the cube and ramp finds nearest its
-// center, so the build's shortcuts change no answer
-func TestLUT256HoldsEachCellsNearestEntry(t *testing.T) {
-	lut := lut256()
-	for r := range 64 {
-		for g := range 64 {
-			for b := range 64 {
-				c := RGB{uint8(r<<2 | 2), uint8(g<<2 | 2), uint8(b<<2 | 2)}
-				if got, want := lut[r<<12|g<<6|b], computeRedmean256(c); got != want {
-					t.Fatalf("cell %s holds %d, nearest is %d", c.Hex(), got, want)
-				}
-			}
+// RGBTo256 takes the entry nearest in CIELAB, which keeps a dark color's hue
+// where a distance in sRGB found a gray: Lab and the picks are as computed apart
+// from this package
+func TestRGBTo256PicksTheEntryNearestInCIELAB(t *testing.T) {
+	for _, c := range []struct {
+		c    RGB
+		lab  [3]float64
+		want uint8
+	}{
+		{RGB{42, 102, 42}, [3]float64{38.132, -32.877, 27.805}, 22},
+		{RGB{102, 42, 42}, [3]float64{25.707, 27.034, 13.349}, 52},
+		{RGB{42, 42, 102}, [3]float64{20.469, 19.308, -35.477}, 61},
+		{RGB{66, 110, 66}, [3]float64{42.313, -25.101, 19.881}, 65},
+		{RGB{162, 102, 42}, [3]float64{48.7, 18.862, 42.496}, 94},
+		{RGB{90, 50, 130}, [3]float64{29.58, 34.647, -38.408}, 53},
+	} {
+		if got := lab(c.c); labDistance(got, c.lab) > 1e-5 {
+			t.Errorf("%s: Lab %.3f, want %.3f", c.c.Hex(), got, c.lab)
+		}
+		if got := RGBTo256(c.c); got != c.want {
+			t.Errorf("%s: index %d, want %d", c.c.Hex(), got, c.want)
 		}
 	}
 }
 
-// computeRedmean256 is the cube or ramp entry nearest c. A gray needs no case of
-// its own: Redmean weighs a step between grays alike at every level, so a gray
-// finds the nearest of the 30 grays, the cube's six among them
-func computeRedmean256(c RGB) uint8 {
-	bestIdx := uint8(16)
-	minDist := 1 << 30
+var update = flag.Bool("update", false, "write xterm256.lut from the search")
 
-	for i := range 216 {
-		cand := RGB{
-			R: cubeValues[i/36],
-			G: cubeValues[(i/6)%6],
-			B: cubeValues[i%6],
+// Every LUT cell holds the entry a scan of the cube and ramp finds nearest its
+// middle in CIELAB, the lowest index among equals. -update writes xterm256.lut
+// from the scan.
+func TestLUT256HoldsEachCellsNearestEntry(t *testing.T) {
+	want := make([]byte, 64*64*64)
+	for i := range want {
+		c := RGB{uint8(i>>12<<2 | 2), uint8(i>>6&63<<2 | 2), uint8(i&63<<2 | 2)}
+		want[i] = computeLab256(c)
+	}
+	if *update {
+		if err := os.WriteFile("xterm256.lut", want, 0o644); err != nil {
+			t.Fatal(err)
 		}
-		if d := RedmeanDistance(c, cand); d < minDist {
-			minDist = d
-			bestIdx = uint8(16 + i)
+		return
+	}
+	if len(lut256) != len(want) {
+		t.Fatalf("the table holds %d cells, want %d", len(lut256), len(want))
+	}
+	for i := range want {
+		if lut256[i] != want[i] {
+			c := RGB{uint8(i>>12<<2 | 2), uint8(i>>6&63<<2 | 2), uint8(i&63<<2 | 2)}
+			t.Fatalf("cell %s holds %d, nearest is %d", c.Hex(), lut256[i], want[i])
 		}
 	}
+}
 
-	for i := range 24 {
-		g := uint8(8 + i*10)
-		if d := RedmeanDistance(c, RGB{R: g, G: g, B: g}); d < minDist {
-			minDist = d
-			bestIdx = uint8(232 + i)
+// computeLab256 is the cube or ramp entry nearest c in CIELAB, the lowest index
+// among equals
+func computeLab256(c RGB) uint8 {
+	l, best, bestD := lab(c), uint8(16), math.Inf(1)
+	for i, e := range entryLab {
+		if d := labDistance(l, e); d < bestD {
+			best, bestD = uint8(16+i), d
 		}
 	}
+	return best
+}
 
-	return bestIdx
+// entryLab is Lab of the cube and ramp entries, 16 to 255
+var entryLab = func() (t [240][3]float64) {
+	for i := range t {
+		t[i] = lab(Xterm256(uint8(16 + i)))
+	}
+	return t
+}()
+
+// lab is c in CIELAB under D65, from sRGB decoded to linear light
+func lab(c RGB) [3]float64 {
+	r, g, b := srgbLinear(c.R), srgbLinear(c.G), srgbLinear(c.B)
+	x := (0.4124*r + 0.3576*g + 0.1805*b) / 0.95047
+	y := 0.2126*r + 0.7152*g + 0.0722*b
+	z := (0.0193*r + 0.1192*g + 0.9505*b) / 1.08883
+	fx, fy, fz := labF(x), labF(y), labF(z)
+	return [3]float64{116*fy - 16, 500 * (fx - fy), 200 * (fy - fz)}
+}
+
+func labF(t float64) float64 {
+	if t > 216.0/24389 {
+		return math.Cbrt(t)
+	}
+	return (24389.0/27*t + 16) / 116
+}
+
+func srgbLinear(v uint8) float64 {
+	c := float64(v) / 255
+	if c <= 0.04045 {
+		return c / 12.92
+	}
+	return math.Pow((c+0.055)/1.055, 2.4)
+}
+
+// labDistance is CIE76's distance squared, which orders as the distance does
+func labDistance(a, b [3]float64) float64 {
+	dl, da, db := a[0]-b[0], a[1]-b[1], a[2]-b[2]
+	return dl*dl + da*da + db*db
 }
