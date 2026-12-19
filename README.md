@@ -82,7 +82,7 @@ accent = { r = 255, g = 136, b = 0 }
 Quantization for terminals that cannot take 24-bit color:
 
 ```go
-idx := color.RGBTo256(color.EmeraldGreen)   // xterm-256 index, Redmean LUT
+idx := color.RGBTo256(color.EmeraldGreen)   // xterm-256 index, nearest in CIELAB
 ansi := color.RGBTo16(color.EmeraldGreen)   // ANSI 16 index, for text consoles
 rgb := color.Xterm256(idx)                  // the index's default xterm color
 ansi = color.Xterm256To16(idx)              // a 256 index for a text console, O(1)
@@ -100,7 +100,7 @@ take it, and no other operation does.
 
 ## Concurrency
 
-Values are immutable and operations are pure. The 256-color LUT is built once, on first use or by `WarmXterm256`. Safe for concurrent use.
+Values are immutable and operations are pure. The 256-color table is built into the binary, so a start builds nothing. Safe for concurrent use.
 
 ## License
 
