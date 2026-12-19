@@ -100,7 +100,7 @@ take it, and no other operation does.
 
 ## Concurrency
 
-Values are immutable and operations are pure. The 256-color table is built into the binary, so a start builds nothing. Safe for concurrent use.
+Values are immutable and operations are pure. The 256-color table is built into the binary, so a start builds nothing; a browser build carries none, nor one built with `-tags color_nolut256`, and their `RGBTo256` searches the palette, microseconds a call. Safe for concurrent use.
 
 ## License
 
