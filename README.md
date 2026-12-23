@@ -1,6 +1,6 @@
 # color
 
-24-bit RGB values, perceptual metrics, and blend operations. No output device, no dependencies.
+24-bit RGB values, perceptual metrics and blend operations, and light with no upper bound with the tone that makes colors of it. No output device, no dependencies.
 
 Extracted from [lixenwraith/terminal](https://github.com/lixenwraith/terminal) so renderers — terminal, GUI, image, framebuffer — share one color type and one set of operations without linking terminal I/O, `x/sys`, or termios.
 
@@ -35,18 +35,17 @@ Where both packages are needed at one site, alias the standard library: `import 
 
 ## Operations
 
-| Call | Behavior |
-| --- | --- |
-| `Blend(dst, src, alpha)` | Linear alpha compositing |
-| `SoftLight(dst, src, intensity)` | Perez soft light; gentler than linear alpha |
-| `Overlay(dst, src, alpha)` | Multiply on darks, screen on lights |
-| `Screen(dst, src, alpha)` | Always lightens; glow accumulation without `Add` clipping |
-| `Add(dst, src, alpha)` | Saturating additive |
-| `Max(dst, src, alpha)` | Per-channel maximum |
-| `Scale(c, factor)` | Channel multiply, saturating |
-| `Grayscale(c)`, `Luma(c)` | Rec. 601 luma |
-| `c.Lerp(other, t)` | Linear interpolation |
-| `RedmeanDistance(a, b)` | Squared perceptual distance, for nearest-color search |
+- `Blend(dst, src, alpha)`: linear alpha compositing.
+- `SoftLight(dst, src, intensity)`: Perez soft light, gentler than linear alpha.
+- `Overlay(dst, src, alpha)`: multiply on darks, screen on lights.
+- `Screen(dst, src, alpha)`: always lightens; glow accumulation without `Add`'s
+  clipping.
+- `Add(dst, src, alpha)`: saturating additive.
+- `Max(dst, src, alpha)`: per-channel maximum.
+- `Scale(c, factor)`: channel multiply, saturating.
+- `Grayscale(c)`, `Luma(c)`: Rec. 601 luma.
+- `c.Lerp(other, t)`: linear interpolation.
+- `RedmeanDistance(a, b)`: squared perceptual distance, for nearest-color search.
 
 All operations are pure. `alpha` and `t` clamp to `[0,1]`; channels saturate. Integer paths avoid division; soft light is table-driven, no `sqrt` per channel.
 
@@ -55,6 +54,38 @@ bg   := color.Obsidian
 glow := color.Screen(bg, color.Amber, 0.4)
 edge := bg.Lerp(color.Amber, 0.75)
 warm := color.SoftLight(edge, color.Terracotta, 0.3)
+```
+
+## Light
+
+```go
+type Light struct{ R, G, B float32 }
+```
+
+Light in display units with no upper bound, for a picture that is summed before
+it is shown: lamps, glows and sparks add up where colors would clip, and the
+tone makes a color of the sum that never does. A hot core burns to white while
+its edge keeps its hue.
+
+- `l.Scale(k)`, `l.Add(m)`, `l.Mul(m)` (a surface's color under a light),
+  `l.Lerp(m, t)`, `l.White(k)` (as much more of every channel), `l.Deep()` (purer,
+  no brighter), `l.Peak()`.
+- `l.Wane(rate, dt)`: the light `dt` seconds on, and none once it is too faint to
+  show: a light left to fade for ever turns subnormal and slows every sum.
+- `Tone(light, dither)`: a channel's byte, `255·(1 − e^(−1.5·light))` read from a
+  table: one unit is three quarters of full, and no light clips. `dither` raises
+  the rounding: 0 rounds down, a half to the nearest.
+- `Dither(x, y)`: a pixel's share of the rounding, an ordered four by four, which
+  keeps a dark gradient from banding.
+- `Lit(c)`: the light that tones to a color, for one given in bytes; `Untone`
+  is the same for one channel, given as a part of full.
+- `l.Toned(k)`: the color of a light `k` times as bright, rounded down.
+
+```go
+lamp := color.Lit(color.Amber).Scale(2)     // twice amber's light
+sum := wall.Mul(air).Add(lamp)              // light adds up, unbounded
+d := color.Dither(x, y)
+px := color.RGB{R: color.Tone(sum.R, d), G: color.Tone(sum.G, d), B: color.Tone(sum.B, d)}
 ```
 
 ## Palette
