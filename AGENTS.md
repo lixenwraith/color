@@ -10,8 +10,8 @@ this file holds for color.
 
 # color
 
-24-bit RGB values, perceptual metrics, and blend operations. No output device, no
-dependencies.
+24-bit RGB values, perceptual metrics and blend operations, and light with no
+upper bound with its tone. No output device, no dependencies.
 
 ## Scope
 
