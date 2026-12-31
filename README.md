@@ -126,8 +126,9 @@ and what has little of one a gray. xterm's default shades, which `Xterm256`
 returns for those indices, are themselves.
 
 `Legible16(fg, bg)` is the index to show for a text so that it is read on that
-background: a console shows no bright background, and with a font of 512 glyphs
-no bright text either, which leaves a dark gray on black unseen.
+background: a console shows no bright background, and in VGA's text mode with a
+font of 512 glyphs no bright text either, which leaves a dark gray on black
+unseen. A framebuffer keeps bright text whatever the font.
 
 `terminal.Cell` carries `color.RGB` directly. When `Cell.Attrs` sets
 `AttrFg256` / `AttrBg256`, `Cell.Fg.R` / `Cell.Bg.R` hold a palette index, not
