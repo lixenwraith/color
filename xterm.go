@@ -72,7 +72,7 @@ const (
 	ANSIBrightWhite
 )
 
-// xterm's default shades for the ANSI 16 indices, the reference for RGBTo16
+// xterm's default shades for the ANSI 16 indices
 var ansi16 = [16]RGB{
 	{0, 0, 0}, {205, 0, 0}, {0, 205, 0}, {205, 205, 0},
 	{0, 0, 238}, {205, 0, 205}, {0, 205, 205}, {229, 229, 229},
@@ -80,16 +80,80 @@ var ansi16 = [16]RGB{
 	{92, 92, 255}, {255, 0, 255}, {0, 255, 255}, {255, 255, 255},
 }
 
-// RGBTo16 converts 24-bit RGB to the nearest ANSI 16 index (Redmean distance
-// to xterm's default shades), for terminals limited to 16 colors.
+// RGBTo16 converts 24-bit RGB to the ANSI 16 index a text console shows it by: a color keeps its hue, which the nearest of
+// the sixteen's shades often has not, as most soft colors are nearer to a gray. What is too dark to have one is black, and
+// what has little of one a gray by its brightness. xterm's default shades are themselves.
 func RGBTo16(c RGB) uint8 {
-	best, minDist := ANSIBlack, 1<<30
-	for i, cand := range ansi16 {
-		if d := RedmeanDistance(c, cand); d < minDist {
-			best, minDist = uint8(i), d
+	r, g, b := int(c.R), int(c.G), int(c.B)
+	most, least := max(r, g, b), min(r, g, b)
+	span := most - least
+	switch {
+	case most < 64:
+		return ANSIBlack
+	case span*100 < most*23:
+		switch {
+		case most < 150:
+			return ANSIBrightBlack
+		case most < 243:
+			return ANSIWhite
 		}
+		return ANSIBrightWhite
 	}
-	return best
+	hue := 0 // in degrees
+	switch most {
+	case r:
+		hue = 60 * (g - b) / span
+	case g:
+		hue = 120 + 60*(b-r)/span
+	default:
+		hue = 240 + 60*(r-g)/span
+	}
+	index := ANSIRed
+	switch {
+	case hue < -20: // back from red through magenta
+		index = ANSIMagenta
+	case hue < 20:
+	case hue < 70:
+		index = ANSIYellow
+	case hue < 155:
+		index = ANSIGreen
+	case hue < 205:
+		index = ANSICyan
+	case hue < 255:
+		index = ANSIBlue
+	default:
+		index = ANSIMagenta
+	}
+	if most >= 208 && (index != ANSIBlue || least >= 64) { // a blue of no other color is dark however strong
+		index += 8
+	}
+	return index
+}
+
+// Legible16 is ANSI 16 index fg, or the one to show in its place for a text on index bg to be read on a text console: the
+// same hue brighter or darker where that is enough, else white or black. A console shows no bright background, and one
+// whose font has 512 glyphs, as most of today, no bright text either.
+func Legible16(fg, bg uint8) uint8 { return legible16[fg&15][bg&7] }
+
+// legible16 is, by the text's index and the background's, the first of the text's own, that with the other brightness, and
+// white or black that has a contrast of 3 on it, and of 1.5 with its brightness lost
+var legible16 = [16][8]uint8{
+	{7, 15, 0, 0, 15, 0, 0, 0},
+	{9, 15, 0, 15, 9, 15, 0, 1},
+	{2, 10, 0, 10, 2, 10, 0, 0},
+	{3, 15, 0, 15, 11, 15, 0, 0},
+	{12, 15, 4, 15, 15, 15, 4, 4},
+	{5, 15, 0, 15, 13, 15, 0, 0},
+	{6, 14, 0, 14, 6, 14, 0, 0},
+	{7, 7, 0, 15, 7, 15, 0, 0},
+	{7, 15, 0, 0, 15, 0, 0, 8},
+	{9, 15, 0, 15, 9, 15, 0, 1},
+	{10, 10, 0, 10, 10, 10, 0, 0},
+	{11, 15, 0, 15, 11, 15, 0, 0},
+	{12, 15, 4, 15, 15, 15, 4, 4},
+	{13, 15, 0, 15, 13, 15, 0, 0},
+	{14, 14, 0, 14, 14, 14, 0, 0},
+	{15, 15, 0, 15, 15, 15, 0, 0},
 }
 
 // nearest256 is the cube or ramp entry nearest in CIELAB to the middle of c's
@@ -162,8 +226,8 @@ func Xterm256(index uint8) RGB {
 	return RGB{cubeValues[n/36], cubeValues[n/6%6], cubeValues[n%6]}
 }
 
-// Xterm256To16 converts an xterm-256 palette index to the nearest ANSI 16
-// index, for a text console: the first 16 are themselves, the rest go as
+// Xterm256To16 converts an xterm-256 palette index to the ANSI 16
+// index of a text console: the first 16 are themselves, the rest go as
 // RGBTo16 takes their Xterm256 color. O(1).
 func Xterm256To16(index uint8) uint8 {
 	return xterm256To16[index]
@@ -172,21 +236,21 @@ func Xterm256To16(index uint8) uint8 {
 // xterm256To16 is RGBTo16 of each palette index's color, written out
 var xterm256To16 = [256]uint8{
 	0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
-	0, 0, 4, 4, 4, 4, 0, 8, 8, 12, 12, 12, 2, 8, 6, 6,
-	6, 12, 2, 2, 6, 6, 6, 6, 2, 2, 6, 6, 6, 14, 10, 10,
-	6, 6, 14, 14, 0, 0, 5, 4, 4, 4, 8, 8, 8, 8, 12, 12,
-	2, 8, 8, 8, 12, 12, 2, 8, 8, 8, 6, 12, 2, 8, 8, 6,
-	6, 14, 10, 10, 6, 6, 14, 14, 1, 1, 5, 5, 5, 5, 8, 8,
-	8, 8, 12, 12, 3, 8, 8, 8, 12, 12, 3, 8, 8, 8, 8, 12,
-	3, 8, 8, 7, 7, 7, 3, 3, 7, 7, 7, 7, 1, 1, 5, 5,
-	5, 5, 1, 8, 8, 8, 12, 12, 3, 8, 8, 8, 8, 12, 3, 8,
-	8, 8, 7, 7, 3, 3, 7, 7, 7, 7, 3, 3, 7, 7, 7, 7,
-	1, 1, 5, 5, 5, 13, 1, 8, 8, 8, 5, 12, 3, 8, 8, 8,
-	7, 7, 3, 3, 8, 7, 7, 7, 3, 3, 7, 7, 7, 7, 11, 11,
-	7, 7, 7, 15, 9, 9, 5, 5, 13, 13, 9, 8, 8, 5, 13, 13,
-	3, 3, 8, 7, 7, 7, 3, 3, 7, 7, 7, 7, 11, 11, 7, 7,
-	7, 7, 11, 11, 7, 7, 15, 15, 0, 0, 0, 0, 0, 0, 8, 8,
-	8, 8, 8, 8, 8, 8, 8, 8, 8, 7, 7, 7, 7, 7, 7, 7,
+	0, 4, 4, 4, 4, 4, 2, 6, 6, 4, 4, 4, 2, 6, 6, 6,
+	14, 4, 2, 2, 6, 6, 14, 14, 10, 10, 14, 14, 14, 14, 10, 10,
+	10, 14, 14, 14, 1, 5, 5, 5, 13, 13, 3, 8, 4, 4, 12, 12,
+	2, 2, 6, 4, 12, 12, 2, 2, 2, 6, 14, 12, 10, 10, 10, 14,
+	14, 14, 10, 10, 10, 10, 14, 14, 1, 5, 5, 5, 13, 13, 3, 1,
+	5, 5, 13, 13, 3, 3, 8, 7, 12, 12, 2, 2, 7, 7, 12, 12,
+	10, 10, 10, 10, 14, 14, 10, 10, 10, 10, 14, 14, 1, 5, 5, 5,
+	13, 13, 3, 1, 5, 5, 13, 13, 3, 3, 7, 7, 13, 13, 3, 3,
+	7, 7, 7, 12, 10, 10, 10, 7, 7, 12, 10, 10, 10, 10, 10, 14,
+	9, 13, 13, 13, 13, 13, 11, 9, 9, 13, 13, 13, 11, 11, 9, 13,
+	13, 13, 11, 11, 11, 7, 7, 13, 11, 11, 11, 7, 7, 15, 10, 10,
+	10, 10, 15, 15, 9, 13, 13, 13, 13, 13, 11, 9, 9, 13, 13, 13,
+	11, 9, 9, 9, 13, 13, 11, 11, 11, 9, 13, 13, 11, 11, 11, 11,
+	15, 15, 11, 11, 11, 11, 15, 15, 0, 0, 0, 0, 0, 0, 8, 8,
+	8, 8, 8, 8, 8, 8, 8, 7, 7, 7, 7, 7, 7, 7, 7, 7,
 }
 
 // Cube256 returns the xterm 256-palette index for an RGB cube coordinate.

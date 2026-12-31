@@ -3,6 +3,7 @@ package color
 import (
 	"flag"
 	"os"
+	"strconv"
 	"testing"
 )
 
@@ -17,6 +18,49 @@ func TestRGBTo16MapsReferenceShadesToTheirIndex(t *testing.T) {
 	for c, want := range map[RGB]uint8{Red: ANSIBrightRed, Black: ANSIBlack, White: ANSIBrightWhite, {170, 0, 0}: ANSIRed} {
 		if got := RGBTo16(c); got != want {
 			t.Errorf("%s: index %d, want %d", c.Hex(), got, want)
+		}
+	}
+}
+
+// A color keeps its hue in the sixteen, a soft one too that is nearer to a gray of theirs, and a dark one is black, as a
+// ground is
+func TestRGBTo16KeepsAColorsHue(t *testing.T) {
+	for want, colors := range map[uint8][]string{
+		ANSIBlack: {"#262626", "#202030", "#1f2335", "#1a1b26", "#3b1219"}, ANSIBrightBlack: {"#808080", "#626262"}, ANSIWhite: {"#a9b1d6", "#afd7d7", "#bcbcbc"}, ANSIBrightWhite: {"#c0caf5"},
+		ANSIBrightRed: {"#ff8787", "#f7768e"}, ANSIYellow: {"#6b5300", "#cdaf00"}, ANSIBrightYellow: {"#e0af68", "#ff9e64"}, ANSIGreen: {"#9ece6a"}, ANSIBrightGreen: {"#87d787"},
+		ANSIBrightCyan: {"#87d7d7", "#7dcfff"}, ANSIBlue: {"#444b6a", "#565f89", "#2e3c64"}, ANSIBrightBlue: {"#7aa2f7", "#61a0ff"}, ANSIBrightMagenta: {"#bb9af7", "#ff87ff"},
+	} {
+		for _, spelled := range colors {
+			c, err := strconv.ParseUint(spelled[1:], 16, 32)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := RGBTo16(RGB{uint8(c >> 16), uint8(c >> 8), uint8(c)}); got != want {
+				t.Errorf("%s: index %d, want %d", spelled, got, want)
+			}
+		}
+	}
+}
+
+// Legible16 has every text be read on every background of the Linux console's shades, by a contrast of 3 where its bright
+// colors show and of 1.5 where they do not, and leaves one that is
+func TestLegible16IsReadOnAConsole(t *testing.T) {
+	shades := [16]RGB{{0, 0, 0}, {170, 0, 0}, {0, 170, 0}, {170, 85, 0}, {0, 0, 170}, {170, 0, 170}, {0, 170, 170}, {170, 170, 170},
+		{85, 85, 85}, {255, 85, 85}, {85, 255, 85}, {255, 255, 85}, {85, 85, 255}, {255, 85, 255}, {85, 255, 255}, {255, 255, 255}}
+	contrast := func(a, b uint8) float64 {
+		light := func(i uint8) float64 {
+			c := shades[i]
+			return 0.2126*srgbLinear(c.R) + 0.7152*srgbLinear(c.G) + 0.0722*srgbLinear(c.B) + 0.05
+		}
+		return max(light(a)/light(b), light(b)/light(a))
+	}
+	reads := func(fg, bg uint8) bool { return contrast(fg, bg) >= 3 && contrast(fg&7, bg) >= 1.5 }
+	for fg := range uint8(16) {
+		for bg := range uint8(16) {
+			got := Legible16(fg, bg)
+			if !reads(got, bg&7) || reads(fg, bg&7) && got != fg || got != fg && reads(fg^8, bg&7) && got != fg^8 {
+				t.Errorf("%d on %d is shown as %d, of a contrast of %.1f and %.1f", fg, bg, got, contrast(got, bg&7), contrast(got&7, bg&7))
+			}
 		}
 	}
 }
