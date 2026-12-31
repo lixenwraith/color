@@ -121,8 +121,13 @@ ansi = color.Xterm256To16(idx)              // a 256 index for a text console, O
 
 `ANSIBlack` .. `ANSIBrightWhite` name the 16 indices (SGR `30-37`/`90-97`).
 The terminal's theme picks their shade, so they suit semantic colors such as
-log levels. `RGBTo16` measures against xterm's default shades, which `Xterm256`
-returns for those indices.
+log levels. `RGBTo16` keeps a color's hue: what is too dark to have one is black,
+and what has little of one a gray. xterm's default shades, which `Xterm256`
+returns for those indices, are themselves.
+
+`Legible16(fg, bg)` is the index to show for a text so that it is read on that
+background: a console shows no bright background, and with a font of 512 glyphs
+no bright text either, which leaves a dark gray on black unseen.
 
 `terminal.Cell` carries `color.RGB` directly. When `Cell.Attrs` sets
 `AttrFg256` / `AttrBg256`, `Cell.Fg.R` / `Cell.Bg.R` hold a palette index, not
