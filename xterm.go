@@ -131,8 +131,8 @@ func RGBTo16(c RGB) uint8 {
 }
 
 // Legible16 is ANSI 16 index fg, or the one to show in its place for a text on index bg to be read on a text console: the
-// same hue brighter or darker where that is enough, else white or black. A console shows no bright background, and one
-// whose font has 512 glyphs, as most of today, no bright text either.
+// same hue brighter or darker where that is enough, else white or black. A console shows no bright background, and in VGA's
+// text mode with a font of 512 glyphs no bright text either, which a framebuffer keeps.
 func Legible16(fg, bg uint8) uint8 { return legible16[fg&15][bg&7] }
 
 // legible16 is, by the text's index and the background's, the first of the text's own, that with the other brightness, and
